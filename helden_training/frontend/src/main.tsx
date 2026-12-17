@@ -1,3 +1,7 @@
+import { Storage } from "./Storage";
+import { ExerciseEditor } from "./ExerciseEditor";
+import { PlanEditor } from "./PlanEditor";
+import { Progress } from "./Progress";
 import { MuscleTraining } from "./MuscleTraining";
 import {
   AssignmentFilter,
@@ -5,18 +9,19 @@ import {
   type Assignment,
 } from "./AssignmentFilter";
 import { Modal } from "./Modal";
-import { NumberField } from "./NumberField";
-import { categoryMuscles } from "./categoryMuscles";
-import { muscleGroups } from "./MusclePicker";
+
 import { HistoryEditor } from "./HistoryEditor";
-import { MusclePicker, parseMuscles } from "./MusclePicker";
 import { VideoThumbnail } from "./VideoThumbnail";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -37,14 +42,12 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { api, upload, url } from "./api";
-import { LocalMediaPicker } from "./LocalMediaPicker";
+import { api, url } from "./api";
 import {
   categories,
   Exercise,
   Log,
   Plan,
-  PlanItem,
   Profile,
   Session,
   SessionItem,
@@ -169,7 +172,10 @@ function App() {
   const profile = profiles.find((p) => p.id === profileId);
   const profileRef = useRef(profileId);
   profileRef.current = profileId;
-  const completed = sessions.filter((s) => s.finished_at);
+  const completed = useMemo(
+    () => sessions.filter((s) => s.finished_at),
+    [sessions],
+  );
   const active = sessions.find((s) => !s.finished_at);
 
   const refresh = useCallback(async () => {
@@ -631,7 +637,20 @@ function App() {
                           <h3>{e.name}</h3>
                           <p>
                             {e.equipment || "Ohne Geräteangabe"}
-                            {e.muscles && ` · ${e.muscles}`}
+                            {e.primary_muscle ? (
+                              <>
+                                <br />
+                                Primär · {e.primary_muscle}
+                                {!!e.secondary_muscles?.length && (
+                                  <>
+                                    <br />
+                                    Sekundär · {e.secondary_muscles.join(", ")}
+                                  </>
+                                )}
+                              </>
+                            ) : (
+                              e.muscles && " · " + e.muscles
+                            )}
                           </p>
                           <OneDriveVideo link={e.onedrive_url} />
                           <div className="card-actions">
@@ -774,6 +793,13 @@ function App() {
                       icon={<Flame />}
                     />
                   </div>
+                  {profile && completed.length > 0 && (
+                    <Progress
+                      key={profile.id}
+                      profile={profile.id}
+                      sessions={completed}
+                    />
+                  )}
                   {completed.length > 1 && (
                     <section className="chart-panel">
                       <h2>Deine letzten Einheiten</h2>
@@ -963,16 +989,13 @@ function App() {
                     <Download size={16} />
                     Trainingsdaten exportieren (JSON)
                   </a>
-                  <p className="muted">
-                    Videos sind im Datenexport nicht enthalten. Für eine
-                    vollständige Sicherung nutze das Home-Assistant-Backup.
-                  </p>
+                  <Storage />
                 </>
               )}
             </>
           )}
           <footer>
-            <Dumbbell size={14} /> HELDEN-TRAINING · 1.0.0{" "}
+            <Dumbbell size={14} /> HELDEN-TRAINING · 1.1.0{" "}
             <span>Dein Tempo. Dein Fortschritt.</span>
           </footer>
         </main>
@@ -1163,624 +1186,6 @@ function PlanCard({
         </button>
       </div>
     </article>
-  );
-}
-
-function ExerciseEditor({
-  exercise,
-  onClose,
-  onSaved,
-}: {
-  exercise: Exercise | null;
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [value, setValue] = useState({
-    name: exercise?.name || "",
-    categories: exercise?.categories || ["Ganzer Körper"],
-    equipment: exercise?.equipment || "",
-    muscles: exercise?.muscles || "",
-    assignment_groups: exercise?.assignment_groups || [],
-    notes: exercise?.notes || "",
-    start_seconds: exercise?.start_seconds || 0,
-    end_seconds: exercise?.end_seconds ?? null,
-    onedrive_url: exercise?.onedrive_url || "",
-    media_path: exercise?.media_path || "",
-  });
-  const [file, setFile] = useState<File | null>(null);
-  const [mediaPicker, setMediaPicker] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [progress, setProgress] = useState(0);
-  const [uploadStatus, setUploadStatus] = useState("");
-  const [savedId, setSavedId] = useState(exercise?.id || 0);
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      if (value.onedrive_url.trim()) {
-        let valid = false;
-        try {
-          const link = new URL(value.onedrive_url.trim());
-          valid =
-            link.protocol === "https:" &&
-            ["1drv.ms", "onedrive.live.com"].includes(link.hostname) &&
-            !link.username &&
-            !link.password &&
-            !link.port;
-        } catch {
-          /* invalid URL */
-        }
-        if (!valid)
-          throw new Error(
-            "Bitte einen HTTPS-Freigabelink von 1drv.ms oder onedrive.live.com einfügen.",
-          );
-      }
-      if (
-        file &&
-        !value.onedrive_url.trim() &&
-        !value.media_path &&
-        file.size > 512 * 1024 * 1024
-      )
-        throw new Error("Das Video darf höchstens 512 MB groß sein.");
-      const result = await api<Exercise>(
-        savedId ? `exercises/${savedId}` : "exercises",
-        savedId ? "PUT" : "POST",
-        value,
-      );
-      setSavedId(result.id);
-      if (file && !value.onedrive_url.trim() && !value.media_path)
-        await upload(result.id, file, setProgress, setUploadStatus);
-      await onSaved();
-      onClose();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal
-      title={exercise ? "Übung bearbeiten" : "Neue Übung"}
-      busy={busy}
-      onClose={onClose}
-    >
-      <form onSubmit={save}>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-            {savedId > 0 &&
-              " Die Übung ist gespeichert. Du kannst den Upload erneut versuchen."}
-          </p>
-        )}
-        <label>
-          Übungsname
-          <input
-            required
-            maxLength={120}
-            value={value.name}
-            onChange={(e) => setValue({ ...value, name: e.target.value })}
-            placeholder="z. B. Kniebeugen mit Kurzhanteln"
-          />
-        </label>
-        <fieldset>
-          <legend>Trainingskategorien</legend>
-          <div className="checkboxes">
-            {categories.map((c) => (
-              <label key={c}>
-                <input
-                  type="checkbox"
-                  checked={value.categories.includes(c)}
-                  onChange={(e) =>
-                    setValue({
-                      ...value,
-                      categories: e.target.checked
-                        ? [...value.categories, c]
-                        : value.categories.filter((x) => x !== c),
-                    })
-                  }
-                />
-                {c}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>STS-/SAM-Zuordnung</legend>
-          <p className="muted">
-            Optional: eine, beide oder keine Gruppe auswählen. Unabhängig von
-            Trainingskategorie und Profil.
-          </p>
-          <div className="checkboxes">
-            {(["STS", "SAM"] as const).map((group) => (
-              <label key={group}>
-                <input
-                  type="checkbox"
-                  checked={value.assignment_groups.includes(group)}
-                  onChange={(e) =>
-                    setValue({
-                      ...value,
-                      assignment_groups: e.target.checked
-                        ? [...value.assignment_groups, group]
-                        : value.assignment_groups.filter((g) => g !== group),
-                    })
-                  }
-                />
-                {group}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="form-grid">
-          <label>
-            Geräte
-            <input
-              maxLength={200}
-              value={value.equipment}
-              onChange={(e) =>
-                setValue({ ...value, equipment: e.target.value })
-              }
-              placeholder="z. B. Kurzhanteln"
-            />
-          </label>
-          <label>
-            Weitere Muskelangaben / bisherige Zuordnung
-            <input
-              maxLength={300}
-              value={value.muscles}
-              onChange={(e) => setValue({ ...value, muscles: e.target.value })}
-              placeholder="z. B. Oberschenkel, Gesäß"
-            />
-          </label>
-        </div>
-        <MusclePicker
-          label="Muskelzuordnung der Übung"
-          value={parseMuscles(value.muscles)}
-          onChange={(groups) =>
-            setValue({ ...value, muscles: groups.join(", ") })
-          }
-        />
-        <label>
-          Lokales Video auf Home Assistant
-          <input
-            value={value.media_path}
-            readOnly
-            placeholder="Noch kein lokales Video ausgewählt"
-          />
-        </label>
-        <div className="media-source-actions">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setMediaPicker(!mediaPicker)}
-          >
-            Lokales Video auswählen
-          </button>
-          {value.media_path && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => setValue({ ...value, media_path: "" })}
-            >
-              Zuordnung entfernen
-            </button>
-          )}
-        </div>
-        {mediaPicker && (
-          <LocalMediaPicker
-            onClose={() => setMediaPicker(false)}
-            onChoose={(path) => {
-              setValue({ ...value, media_path: path });
-              setMediaPicker(false);
-            }}
-          />
-        )}
-        {value.media_path && (
-          <p className="notice">
-            Lokales Video aktiv: Die Datei wird direkt aus dem Medienordner
-            abgespielt. Kein Upload und keine Kopie nötig.
-          </p>
-        )}
-        <label>
-          OneDrive-Freigabelink (optional)
-          <input
-            type="url"
-            maxLength={4096}
-            value={value.onedrive_url}
-            onChange={(e) =>
-              setValue({ ...value, onedrive_url: e.target.value })
-            }
-            placeholder="https://1drv.ms/v/…"
-          />
-        </label>
-        <p className="muted">
-          Video in OneDrive speichern und über „Teilen → Link kopieren“
-          verknüpfen. Der Link öffnet einen neuen Tab; ein Upload ist dafür
-          nicht nötig. Zugriffsrechte legst du in OneDrive fest.
-        </p>
-        {value.onedrive_url.trim() && (
-          <p className="notice">
-            OneDrive-Link aktiv: Es wird keine ausgewählte Videodatei
-            hochgeladen. Ein bereits gespeichertes Video bleibt erhalten.
-          </p>
-        )}
-        <label className="upload-zone">
-          <Video size={25} />
-          <strong>
-            {file?.name ||
-              (exercise?.has_uploaded_video
-                ? "Video ersetzen (optional)"
-                : "Eigenes Video hinzufügen (optional)")}
-          </strong>
-          <span>MP4 oder MOV (iPhone) · maximal 512 MB</span>
-          <input
-            type="file"
-            disabled={!!value.onedrive_url.trim() || !!value.media_path}
-            accept="video/mp4,video/quicktime,video/x-quicktime,.mp4,.mov"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
-          />
-        </label>
-        <p className="muted">
-          Start- und Endzeiten gelten für interne Videos, nicht für den
-          OneDrive-Player. MOV-Dateien werden unverändert gespeichert. Die
-          Wiedergabe von HEVC/ProRes hängt vom Gerät und Browser ab.
-        </p>
-        <div className="form-grid">
-          <label>
-            Video-Start (Sekunden)
-            <input
-              type="number"
-              min="0"
-              max="86400"
-              step="0.1"
-              value={value.start_seconds}
-              onChange={(e) =>
-                setValue({ ...value, start_seconds: +e.target.value })
-              }
-            />
-          </label>
-          <label>
-            Video-Ende (optional)
-            <input
-              type="number"
-              min="0.1"
-              max="86400"
-              step="0.1"
-              value={value.end_seconds ?? ""}
-              onChange={(e) =>
-                setValue({
-                  ...value,
-                  end_seconds: e.target.value ? +e.target.value : null,
-                })
-              }
-            />
-          </label>
-        </div>
-        <label>
-          Ausführung und Hinweise
-          <textarea
-            maxLength={2000}
-            rows={3}
-            value={value.notes}
-            onChange={(e) => setValue({ ...value, notes: e.target.value })}
-          />
-        </label>
-        {busy && file && !value.onedrive_url.trim() && !value.media_path && (
-          <div role="status">
-            <p>Video-Upload: {progress.toLocaleString("de-DE")} % bestätigt</p>
-            <p>{uploadStatus}</p>
-          </div>
-        )}
-        <div className="form-actions">
-          <button
-            type="button"
-            disabled={busy}
-            className="secondary"
-            onClick={onClose}
-          >
-            Abbrechen
-          </button>
-          <button
-            disabled={busy || !value.categories.length}
-            className="primary"
-          >
-            {busy ? "Wird gespeichert …" : "Übung speichern"}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function PlanEditor({
-  plan,
-  exercises,
-  onClose,
-  onSaved,
-}: {
-  plan: Plan | null;
-  exercises: Exercise[];
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [name, setName] = useState(plan?.name || "");
-  const [category, setCategory] = useState(plan?.category || categories[0]);
-  const [items, setItems] = useState<PlanItem[]>(plan?.items || []);
-  const [choice, setChoice] = useState(0);
-  const [assignment, setAssignment] = useState<Assignment>(
-    plan?.assignment_filter || "all",
-  );
-  const [targetMuscles, setTargetMuscles] = useState<string[]>(
-    plan?.target_muscles ?? categoryMuscles[plan?.category || categories[0]],
-  );
-  const [musclesCustomized, setMusclesCustomized] = useState(
-    () =>
-      plan?.target_muscles != null &&
-      JSON.stringify([...plan.target_muscles].sort()) !==
-        JSON.stringify([...categoryMuscles[plan.category]].sort()),
-  );
-  const matchingExercises = exercises.filter(
-    (e) =>
-      matchesAssignment(e, assignment) &&
-      (!targetMuscles.length ||
-        muscleGroups.every((m) => targetMuscles.includes(m)) ||
-        parseMuscles(e.muscles).some((m) => targetMuscles.includes(m))),
-  );
-
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  function update(index: number, key: keyof PlanItem, value: number) {
-    setItems(
-      items.map((item, n) => (n === index ? { ...item, [key]: value } : item)),
-    );
-  }
-  function move(index: number, offset: number) {
-    const next = [...items];
-    [next[index], next[index + offset]] = [next[index + offset], next[index]];
-    setItems(next);
-  }
-  return (
-    <Modal
-      title={plan?.id ? "Trainingsplan bearbeiten" : "Trainingsplan erstellen"}
-      busy={busy}
-      onClose={onClose}
-    >
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError("");
-          try {
-            await api(
-              plan?.id ? `plans/${plan.id}` : "plans",
-              plan?.id ? "PUT" : "POST",
-              {
-                name,
-                category,
-                items,
-                target_muscles: targetMuscles,
-                assignment_filter: assignment,
-              },
-            );
-            await onSaved();
-            onClose();
-          } catch (e) {
-            setError((e as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <label>
-          Name des Plans
-          <input
-            required
-            maxLength={120}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="z. B. Mein Ganzkörpertraining"
-          />
-        </label>
-        <label>
-          Kategorie
-          <select
-            value={category}
-            onChange={(e) => {
-              const next = e.target.value;
-              if (
-                musclesCustomized &&
-                !confirm(
-                  "Kategorie wechseln und die angepasste Muskelauswahl durch die Vorlage ersetzen? Bereits hinzugefügte Übungen bleiben erhalten.",
-                )
-              )
-                return;
-              setCategory(next);
-              setTargetMuscles([...categoryMuscles[next]]);
-              setMusclesCustomized(false);
-              setChoice(0);
-            }}
-          >
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </label>
-        <AssignmentFilter
-          value={assignment}
-          onChange={(value) => {
-            setAssignment(value);
-            setChoice(0);
-          }}
-        />
-        <MusclePicker
-          label="Übungen nach Muskelgruppen auswählen"
-          value={targetMuscles}
-          onChange={(groups) => {
-            setTargetMuscles(groups);
-            setMusclesCustomized(true);
-            setChoice(0);
-          }}
-        />
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => {
-            setTargetMuscles([...categoryMuscles[category]]);
-            setMusclesCustomized(false);
-            setChoice(0);
-          }}
-        >
-          Kategorieauswahl wiederherstellen
-        </button>
-        <p className="notice">
-          {matchingExercises.length} passende Übungen. Bei Mehrfachauswahl
-          genügt eine übereinstimmende Muskelgruppe. Bereits hinzugefügte
-          Übungen bleiben im Plan. Die Zuordnung bearbeitest du in der
-          Übungsbibliothek.
-        </p>
-        {!matchingExercises.length && (
-          <p role="status">
-            Keine passende Übung. Prüfe den STS-/SAM-Filter oder weise Übungen
-            in der Bibliothek die gewählten Muskelgruppen zu oder ändere die
-            Auswahl.
-          </p>
-        )}
-        <div className="plan-builder">
-          {items.map((item, index) => (
-            <div className="builder-item" key={index}>
-              <div className="builder-heading">
-                <strong>
-                  {index + 1}.{" "}
-                  {exercises.find((e) => e.id === item.exercise_id)?.name ||
-                    `${item.exercise_name} (archiviert)`}
-                </strong>
-                <div>
-                  <button
-                    type="button"
-                    className="icon"
-                    aria-label="Nach oben"
-                    disabled={index === 0}
-                    onClick={() => move(index, -1)}
-                  >
-                    <ArrowUp size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon"
-                    aria-label="Nach unten"
-                    disabled={index === items.length - 1}
-                    onClick={() => move(index, 1)}
-                  >
-                    <ArrowDown size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon"
-                    aria-label="Übung entfernen"
-                    onClick={() =>
-                      setItems(items.filter((_, n) => n !== index))
-                    }
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-              </div>
-              <div className="form-grid four">
-                {(
-                  [
-                    { key: "sets", label: "Sätze", min: 1, max: 20 },
-                    { key: "reps", label: "Wdh.", min: 1, max: 200 },
-                    { key: "weight", label: "Gewicht (kg)", min: 0, max: 2000 },
-                    {
-                      key: "rest_seconds",
-                      label: "Pause (Sek.)",
-                      min: 0,
-                      max: 1800,
-                    },
-                  ] as const
-                ).map((f) => (
-                  <label key={f.key}>
-                    {f.label}
-                    <NumberField
-                      value={item[f.key]}
-                      min={f.min}
-                      max={f.max}
-                      integer={f.key !== "weight"}
-                      onChange={(value) => update(index, f.key, value)}
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="add-exercise">
-          <select
-            aria-label="Übung hinzufügen"
-            value={choice}
-            onChange={(e) => setChoice(+e.target.value)}
-          >
-            <option value="0">Übung aus Bibliothek wählen …</option>
-            {matchingExercises.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name} · {e.categories.join(", ")}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="secondary"
-            disabled={!choice}
-            onClick={() => {
-              setItems([
-                ...items,
-                {
-                  exercise_id: choice,
-                  sets: 3,
-                  reps: 10,
-                  weight: 0,
-                  rest_seconds: 90,
-                },
-              ]);
-              setChoice(0);
-            }}
-          >
-            <Plus size={18} />
-          </button>
-        </div>
-        {!exercises.length && (
-          <p className="notice">
-            Lege zuerst eine Übung in deiner Bibliothek an.
-          </p>
-        )}
-        <div className="form-actions">
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Abbrechen
-          </button>
-          <button
-            className="primary"
-            disabled={
-              busy ||
-              !items.length ||
-              items.some((i) => !exercises.some((e) => e.id === i.exercise_id))
-            }
-          >
-            {busy ? "Wird gespeichert …" : "Plan speichern"}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

@@ -16,12 +16,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator, field_validator
 
+from .backup import export_data, register_backup
 from .media import MEDIA_TYPES, video_suffix
 from .uploads import UPLOAD_SCHEMA, register_uploads
 from .local_media import LocalMedia
 from .thumbnails import Thumbnails
 
 CATEGORIES = ['Ganzer Körper', 'Oberkörper', 'Unterkörper', 'Beine', 'Push', 'Pull']
+
+
+MUSCLES = ['Brust', 'Schultern', 'Bizeps', 'Trizeps', 'Unterarme', 'Bauch', 'Seitlicher Bauch', 'Trapez / Nacken', 'Latissimus', 'Mittlerer Rücken', 'Unterer Rücken', 'Gesäß', 'Quadrizeps', 'Beinbeuger', 'Adduktoren', 'Abduktoren', 'Waden', 'Schienbein', 'Hüftbeuger', 'Rotatorenmanschette', 'Sägemuskel']
 
 
 def now():
@@ -42,6 +46,18 @@ class Exercise(BaseModel):
     @classmethod
     def unique_assignments(cls, value):
         return list(dict.fromkeys(value))
+
+    primary_muscle: str = ''
+    secondary_muscles: List[str] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode='after')
+    def check_roles(self):
+        groups = [self.primary_muscle, *self.secondary_muscles]
+        if self.primary_muscle or self.secondary_muscles:
+            if len(set(groups)) != len(groups) or any(g not in MUSCLES for g in groups):
+                raise ValueError('Eine Primärgruppe und bis zu drei verschiedene Sekundärgruppen auswählen.')
+            self.muscles = ', '.join(groups)
+        return self
 
     muscles: str = Field(default='', max_length=300)
     equipment: str = Field(default='', max_length=200)
@@ -190,7 +206,9 @@ CREATE TABLE IF NOT EXISTS set_logs (
  set_index INTEGER NOT NULL, weight REAL NOT NULL, reps INTEGER NOT NULL,
  notes TEXT NOT NULL, saved_at TEXT NOT NULL, UNIQUE(item_id, set_index)
 );
-PRAGMA user_version=1;
+CREATE INDEX IF NOT EXISTS session_date ON sessions(profile_id, julianday(started_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS session_exercise ON session_items(session_id, exercise_id, position);
+CREATE INDEX IF NOT EXISTS plan_position ON plan_items(plan_id, position);
 '''
 
 
@@ -221,6 +239,10 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
             conn.executescript(SCHEMA + UPLOAD_SCHEMA)
             # Additive migration: keep every existing exercise, video and session.
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(exercises)')}
+            if 'primary_muscle' not in columns:
+                conn.execute("ALTER TABLE exercises ADD COLUMN primary_muscle TEXT NOT NULL DEFAULT ''")
+            if 'secondary_muscles' not in columns:
+                conn.execute("ALTER TABLE exercises ADD COLUMN secondary_muscles TEXT NOT NULL DEFAULT '[]'")
             if 'onedrive_url' not in columns:
                 conn.execute("ALTER TABLE exercises ADD COLUMN onedrive_url TEXT NOT NULL DEFAULT ''")
             if 'media_path' not in columns:
@@ -237,14 +259,14 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
             session_columns = {row['name'] for row in conn.execute('PRAGMA table_info(sessions)')}
             if 'source' not in session_columns:
                 conn.execute("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'plan'")
-            conn.execute('PRAGMA user_version=6')
+            conn.execute('PRAGMA user_version=7')
         (data / 'uploads').mkdir(exist_ok=True)
         # Remove partial uploads left by a power interruption, never finished videos.
         for partial in (data / 'videos').glob('*.part'):
             partial.unlink(missing_ok=True)
         yield
 
-    app = FastAPI(title='Helden-Training', version='1.0.0', lifespan=lifespan,
+    app = FastAPI(title='Helden-Training', version='1.1.0', lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(RequestValidationError)
@@ -281,6 +303,7 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
         result = dict(row)
         result['categories'] = json.loads(result['categories'])
         result['assignment_groups'] = json.loads(result['assignment_groups'])
+        result['secondary_muscles'] = json.loads(result['secondary_muscles'])
         filename = result.pop('video')
         result['has_uploaded_video'] = bool(filename)
         try:
@@ -304,16 +327,18 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
             groups = item['exercise'].get('assignment_groups', [])
             item['exercise']['assignment_groups'] = json.loads(groups) if isinstance(groups, str) else groups
             item['logs'] = [dict(r) for r in conn.execute('SELECT * FROM set_logs WHERE item_id=? ORDER BY set_index', (item['id'],))]
-            previous = conn.execute('''SELECT l.weight, l.reps, l.set_index, s.id AS source_session FROM set_logs l
-                JOIN session_items i ON i.id=l.item_id JOIN sessions s ON s.id=i.session_id
-                WHERE s.profile_id=? AND i.exercise_id=? AND s.id!=? AND s.finished_at IS NOT NULL
-                ORDER BY julianday(s.started_at) DESC, s.id DESC, l.set_index ASC''', (result['profile_id'], item['exercise_id'], identifier)).fetchall()
-            # Only use the latest session that actually contains logged sets for this exercise.
-            last = {}
+            previous = conn.execute('''SELECT l.weight, l.reps, l.set_index, i.session_id AS source_session
+                FROM session_items i JOIN set_logs l ON l.item_id=i.id
+                WHERE i.exercise_id=? AND i.session_id=(
+                    SELECT s.id FROM sessions s WHERE s.profile_id=? AND s.id!=? AND s.finished_at IS NOT NULL
+                    AND EXISTS (SELECT 1 FROM session_items x JOIN set_logs y ON y.item_id=x.id
+                                WHERE x.session_id=s.id AND x.exercise_id=?)
+                    ORDER BY julianday(s.started_at) DESC,s.id DESC LIMIT 1)
+                ORDER BY i.position,l.set_index''',
+                (item['exercise_id'], result['profile_id'], identifier, item['exercise_id']))
+            item['previous'] = {}
             for log in previous:
-                if log['source_session'] == previous[0]['source_session']:
-                    last.setdefault(log['set_index'], dict(log))
-            item['previous'] = last
+                item['previous'].setdefault(log['set_index'], dict(log))
             items.append(item)
         result['items'] = items
         return result
@@ -329,7 +354,7 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
 
     @app.get('/api/health')
     def health():
-        return {'status': 'ok', 'version': '1.0.0'}
+        return {'status': 'ok', 'version': app.version}
 
     @app.get('/api/local-media')
     def browse_media(folder: str = ''):
@@ -364,6 +389,7 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
     @app.delete('/api/profiles/{identifier}', status_code=204)
     def archive_profile(identifier: int):
         with db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
             get(conn, 'profiles', identifier, True)
             if conn.execute('SELECT id FROM sessions WHERE profile_id=? AND finished_at IS NULL', (identifier,)).fetchone():
                 raise HTTPException(409, 'Bitte zuerst das aktive Training abschließen.')
@@ -377,24 +403,32 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
     def save_exercise(conn, body, identifier=None):
         if not body.name.strip():
             raise HTTPException(422, 'Name darf nicht leer sein.')
-        link = body.onedrive_url
-        if identifier is not None and 'onedrive_url' not in body.model_fields_set:
-            link = get(conn, 'exercises', identifier, True)['onedrive_url']
-        media_path = body.media_path
-        if identifier is not None and 'media_path' not in body.model_fields_set:
-            media_path = get(conn, 'exercises', identifier, True)['media_path']
-        if media_path and (identifier is None or media_path != get(conn, 'exercises', identifier, True)['media_path']):
+        conn.execute('BEGIN IMMEDIATE')
+        old = get(conn, 'exercises', identifier, True) if identifier is not None else {}
+        def keep(key, value):
+            return old[key] if old and key not in body.model_fields_set else value
+
+        link = keep('onedrive_url', body.onedrive_url)
+        media_path = keep('media_path', body.media_path)
+        if media_path and media_path != old.get('media_path'):
             local_media.resolve(media_path)
-        groups = json.dumps(body.assignment_groups)
-        if identifier is not None and 'assignment_groups' not in body.model_fields_set:
-            groups = get(conn, 'exercises', identifier, True)['assignment_groups']
-        values = (body.name.strip(), json.dumps(body.categories), body.muscles, body.equipment, body.notes, body.start_seconds, body.end_seconds, link, media_path, groups)
+        groups = keep('assignment_groups', json.dumps(body.assignment_groups))
+        primary, secondary = body.primary_muscle, json.dumps(body.secondary_muscles)
+        muscles = body.muscles
+        if old and not {'primary_muscle', 'secondary_muscles'} & body.model_fields_set:
+            primary, secondary = old['primary_muscle'], old['secondary_muscles']
+            if primary or 'muscles' not in body.model_fields_set:
+                muscles = old['muscles']
+        values = (body.name.strip(), json.dumps(body.categories), muscles, body.equipment, body.notes,
+                  body.start_seconds, body.end_seconds, link, media_path, groups, primary, secondary)
         if identifier is None:
-            identifier = conn.execute('''INSERT INTO exercises(name,categories,muscles,equipment,notes,start_seconds,end_seconds,onedrive_url,media_path,assignment_groups)
-                VALUES (?,?,?,?,?,?,?,?,?,?)''', values).lastrowid
+            identifier = conn.execute("""INSERT INTO exercises(name,categories,muscles,equipment,notes,
+                start_seconds,end_seconds,onedrive_url,media_path,assignment_groups,primary_muscle,secondary_muscles)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", values).lastrowid
         else:
-            get(conn, 'exercises', identifier, True)
-            conn.execute('UPDATE exercises SET name=?,categories=?,muscles=?,equipment=?,notes=?,start_seconds=?,end_seconds=?,onedrive_url=?,media_path=?,assignment_groups=? WHERE id=?', values + (identifier,))
+            conn.execute("""UPDATE exercises SET name=?,categories=?,muscles=?,equipment=?,notes=?,
+                start_seconds=?,end_seconds=?,onedrive_url=?,media_path=?,assignment_groups=?,
+                primary_muscle=?,secondary_muscles=? WHERE id=?""", values + (identifier,))
         return exercise_dict(get(conn, 'exercises', identifier))
 
     @app.post('/api/exercises', status_code=201)
@@ -438,8 +472,9 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
                     target.write(chunk)
             filename = final.stem + video_suffix(header, size, content_type)
             final = data / 'videos' / filename
-            partial.rename(final)
             with db() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                partial.rename(final)
                 # Recheck after streaming: the exercise might have been archived meanwhile.
                 get(conn, 'exercises', identifier, True)
                 conn.execute('UPDATE exercises SET video=? WHERE id=?', (filename, identifier))
@@ -549,15 +584,34 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
     def exercise_suggestions(identifier: int):
         with db() as conn:
             get(conn, 'profiles', identifier, True)
-            rows = conn.execute('''SELECT i.exercise_id,l.weight,l.reps,s.plan_name,s.id AS session_id
-                FROM set_logs l JOIN session_items i ON i.id=l.item_id JOIN sessions s ON s.id=i.session_id
-                WHERE s.profile_id=? AND s.finished_at IS NOT NULL
-                ORDER BY julianday(s.started_at) DESC,s.id DESC,l.set_index ASC''', (identifier,)).fetchall()
-            suggestions = {}
+            rows = conn.execute('''WITH ranked AS (
+                SELECT i.exercise_id,l.weight,l.reps,s.plan_name AS session_name,s.id AS session_id,
+                ROW_NUMBER() OVER (PARTITION BY i.exercise_id ORDER BY julianday(s.started_at) DESC,
+                    s.id DESC,l.set_index,i.position) AS rank
+                FROM sessions s JOIN session_items i ON i.session_id=s.id JOIN set_logs l ON i.id=l.item_id
+                WHERE s.profile_id=? AND s.finished_at IS NOT NULL)
+                SELECT exercise_id,weight,reps,session_name,session_id FROM ranked WHERE rank=1''', (identifier,))
+            return {str(r['exercise_id']): {k:r[k] for k in r.keys() if k!='exercise_id'} for r in rows}
+
+    @app.get('/api/profiles/{identifier}/progress')
+    def progress(identifier: int):
+        with db() as conn:
+            get(conn, 'profiles', identifier)
+            rows = conn.execute('''SELECT s.id AS session_id,s.started_at,i.exercise_id,i.snapshot,
+                COUNT(*) AS sets_done,MAX(l.weight) AS peak,SUM(l.weight*l.reps) AS volume,
+                MAX(l.reps) AS best_reps, MIN(l.weight) AS minimum,
+                COUNT(*)=i.sets AND MIN(l.reps)>=i.reps AND NOT i.skipped AS achieved
+                FROM sessions s JOIN session_items i ON i.session_id=s.id JOIN set_logs l ON l.item_id=i.id
+                WHERE s.profile_id=? AND s.finished_at IS NOT NULL GROUP BY i.id
+                ORDER BY julianday(s.started_at),s.id,i.position''', (identifier,))
+            points = []
             for row in rows:
-                suggestions.setdefault(str(row['exercise_id']), {'weight': row['weight'], 'reps': row['reps'],
-                    'session_name': row['plan_name'], 'session_id': row['session_id']})
-            return suggestions
+                point = dict(row)
+                snapshot = json.loads(point.pop('snapshot'))
+                point.update(name=snapshot['name'], primary=snapshot.get('primary_muscle',''),
+                             secondary=snapshot.get('secondary_muscles',[]))
+                points.append(point)
+            return points
 
     def create_training(conn, profile_id, name, category, items, source='plan'):
         get(conn, 'profiles', profile_id, True)
@@ -571,6 +625,7 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
                      (identifier, profile_id, name.strip(), category, now(), source))
         for position, item in enumerate(items):
             exercise = get(conn, 'exercises', item['exercise_id'], True)
+            exercise['secondary_muscles'] = json.loads(exercise['secondary_muscles'])
             exercise['categories'] = json.loads(exercise['categories'])
             exercise['assignment_groups'] = json.loads(exercise['assignment_groups'])
             conn.execute('''INSERT INTO session_items(session_id,exercise_id,position,snapshot,sets,reps,rest_seconds,weight)
@@ -663,11 +718,10 @@ def create_app(data_dir=None, static_dir=None, ingress_only=None, media_dir=None
     def export():
         with db() as conn:
             conn.execute('BEGIN')
-            tables = {table: [dict(r) for r in conn.execute(f'SELECT * FROM {table}')] for table in
-                      ('profiles', 'exercises', 'plans', 'plan_items', 'sessions', 'session_items', 'set_logs')}
-        return JSONResponse({'format_version': 1, 'exported_at': now(), 'tables': tables},
-                            headers={'Content-Disposition': 'attachment; filename="helden-training-daten.json"'})
+            payload = export_data(conn)
+        return JSONResponse(payload, headers={'Content-Disposition': 'attachment; filename="helden-training-daten.json"'})
 
+    register_backup(app, db, data, (Profile, Exercise, PlanItem, HistoryLog, CATEGORIES), max_upload)
     register_uploads(app, db, data, get, max_upload)
 
     if (static / 'assets').is_dir():

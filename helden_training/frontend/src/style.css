@@ -1932,3 +1932,72 @@ video {
   min-width: 40px;
   padding: 6px;
 }
+.progress-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.progress-panel table {
+  width: 100%;
+  text-align: right;
+  border-collapse: collapse;
+  font-size: clamp(11px, 3vw, 14px);
+}
+.progress-panel :is(th, td) {
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.progress-panel :is(th, td):first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cal-head,
+.trend > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.trend meter {
+  flex: 1;
+  min-width: 20px;
+  height: 20px;
+}
+.trend strong {
+  min-width: 70px;
+  text-align: right;
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+}
+.cal-grid button {
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 9px;
+  background: #f3f5ee;
+  color: var(--green);
+}
+.cal-grid .trained {
+  background: var(--lime);
+  font-weight: 700;
+}
+.cal-grid [aria-pressed="true"] {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+.muscle-region.selected[data-primary="true"] {
+  fill: #163f34;
+  stroke-width: 2;
+}
+.muscle-options button[aria-pressed="true"][data-primary="true"] {
+  background: var(--green);
+  color: white;
+}
+.muscle-region[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

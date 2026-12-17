@@ -1,3 +1,10 @@
+# 1.1.0
+
+- Primär- und Sekundärmuskelgruppen in der Bibliothek und im Trainingsverlauf unterscheiden.
+- Rekorde, Progressionsvorschläge, Trainingskalender und Satzzahlen pro Muskelgruppe ergänzen.
+- JSON und ZIP importieren, referenzierte Uploads sichern und ungenutzte Dateien gezielt löschen.
+- Gleichzeitiges Archivieren und Starten absichern, Verlauf effizienter abfragen und Editoren aufteilen.
+
 # 1.0.0
 
 - Aktuellen Funktionsstand als Version 1.0.0 kennzeichnen.

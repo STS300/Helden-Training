@@ -17,6 +17,8 @@ export interface Exercise {
   name: string;
   categories: string[];
   muscles: string;
+  primary_muscle?: string;
+  secondary_muscles?: string[];
   equipment: string;
   notes: string;
   start_seconds: number;

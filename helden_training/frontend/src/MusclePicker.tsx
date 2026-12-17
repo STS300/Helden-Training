@@ -130,12 +130,17 @@ export function MusclePicker({
   value,
   onChange,
   label,
+  roles = false,
 }: {
   value: string[];
   onChange: (value: string[]) => void;
   label: string;
+  roles?: boolean;
 }) {
+  const limited = (name: string) =>
+    roles && value.length >= 4 && !value.includes(name);
   function toggle(name: string) {
+    if (limited(name)) return;
     onChange(
       value.includes(name) ? value.filter((v) => v !== name) : [...value, name],
     );
@@ -168,7 +173,9 @@ export function MusclePicker({
                     key={name}
                     d={d}
                     role="button"
-                    tabIndex={0}
+                    tabIndex={limited(name) ? -1 : 0}
+                    aria-disabled={limited(name)}
+                    data-primary={roles && name === value[0]}
                     aria-label={`${name} (${side === "front" ? "Vorderseite" : "Rückseite"})`}
                     aria-pressed={value.includes(name)}
                     className={`muscle-region ${value.includes(name) ? "selected" : ""}`}
@@ -191,6 +198,8 @@ export function MusclePicker({
         {muscleGroups.map((name) => (
           <button
             key={name}
+            disabled={limited(name)}
+            data-primary={roles && name === value[0]}
             type="button"
             aria-pressed={value.includes(name)}
             onClick={() => toggle(name)}
@@ -200,9 +209,11 @@ export function MusclePicker({
         ))}
       </div>
       <p className="muted">
-        {value.length
-          ? `Ausgewählt: ${value.join(", ")}`
-          : "Keine Muskelgruppen ausgewählt."}
+        {roles && value.length === 4
+          ? "Alle vier Gruppen belegt. Entferne eine Gruppe, um eine andere auszuwählen."
+          : value.length
+            ? `Ausgewählt: ${value.join(", ")}`
+            : "Keine Muskelgruppen ausgewählt."}
       </p>
       {value.length > 0 && (
         <button

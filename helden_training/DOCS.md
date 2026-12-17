@@ -77,7 +77,9 @@ Unter **Übungsbibliothek → Bearbeiten → Muskelzuordnung der Übung** Muskel
 
 21 Gruppen stehen zur Auswahl: Brust, Schultern, Bizeps, Trizeps, Unterarme, Bauch, seitlicher Bauch, Trapez/Nacken, Latissimus, mittlerer/unterer Rücken, Gesäß, Quadrizeps, Beinbeuger, Adduktoren, Abduktoren, Waden, Schienbein, Hüftbeuger, Rotatorenmanschette und Sägemuskel. Links und rechts werden gemeinsam ausgewählt.
 
-Bestehende freie Muskelangaben bleiben erhalten. Die Auswahl wird zusammen mit diesen Angaben im bisherigen Muskelfeld gespeichert und im Export sowie in Session-Snapshots übernommen. Alte Begriffe wie „Oberschenkel“ werden nicht automatisch einer konkreteren Gruppe zugeordnet: die passenden Schaltflächen einmalig ergänzen. Freitext kann im Feld darüber weiterhin bearbeitet werden.
+Die erste Gruppe ist primär und dunkelgrün markiert. Bis zu drei weitere Gruppen sind sekundär. Über **Primärmuskelgruppe** kannst du die Rollen tauschen. Entfernst du die Hauptgruppe in der Grafik, rückt die erste Sekundärgruppe nach. **Muskelauswahl zurücksetzen** entfernt alle Rollen. Eine Übung ohne Zuordnung ist weiterhin möglich.
+
+Alte Muskelangaben bleiben bis zur ersten neuen Auswahl erhalten. Weil die Reihenfolge bisher keine Bedeutung hatte, wird keine Primärgruppe geraten. Speichern mit neuer Auswahl ersetzt den bisherigen Freitext. Bereits gestartete Trainings behalten die damaligen Angaben.
 
 Unter **Trainingspläne → Plan erstellen/Bearbeiten → Übungen nach Muskelgruppen auswählen** dieselbe Grafik als Filter verwenden. Die Bibliotheksauswahl zeigt Übungen mit mindestens einer gewählten Gruppe. Ohne Auswahl werden alle Übungen angeboten. Übungen einzeln hinzufügen, Reihenfolge und Satzvorgaben festlegen und den Plan speichern. Seit 0.1.7 werden sowohl die Muskelauswahl als auch die hinzugefügten Übungen mit dem Plan gespeichert. Ein neuer Filter entfernt keine bereits hinzugefügten Übungen. Ohne passende Übungen die Muskelzuordnung zuerst in der Bibliothek bearbeiten.
 
@@ -147,7 +149,19 @@ Trainingsdaten und App-Uploads liegen in `/data`: `training.sqlite` einschließl
 
 **Zusätzlich den Home-Assistant-Medienordner sichern:** Zugeordnete Dateien in `/media/helden-training` gehören nicht zu `/data` und werden vom reinen App-Backup nicht erfasst. Medien in die Home-Assistant-Sicherung aufnehmen oder separat sichern. Bei einer Wiederherstellung dieselben relativen Pfade verwenden.
 
-Der JSON-Export unter **Profile** enthält alle Profile, Übungen, Pläne und Trainingsdaten. Er enthält keine Videodateien und ersetzt kein vollständiges Backup. Ein JSON-Import ist noch nicht implementiert. Archivierte Datensätze sind weiter im Export enthalten.
+Unter **Profile → Sicherung und Speicher** enthält die ZIP-Datei alle Profile, auch archivierte Einträge, die Trainingsdaten und alle von Übungen oder Trainings referenzierten Uploads. OneDrive-Links und relative Medienpfade werden als Verweise gespeichert. Nicht verwendete Dateien, Vorschaubilder und laufende Uploads sind nicht enthalten. Bewahre die unverschlüsselte Sicherung geschützt auf.
+
+Vor dem Import eine aktuelle Sicherung herunterladen, laufende Uploads beenden und andere Tabs schließen. Eine eigene ZIP- oder JSON-Datei auswählen und **Alle Daten wiederherstellen** bestätigen. Das ersetzt die Daten aller Profile. Für JSON müssen referenzierte Uploads bereits vorhanden sein. Fehlerhafte Importe werden zurückgerollt. Die JSON-Daten dürfen maximal 64 MiB groß sein. Für ZIP-Export und Import freien Speicher für das Archiv und beim Import für fehlende Videos einplanen.
+
+**Ungenutzte Uploads löschen** entfernt nach Bestätigung nur Uploads ohne Verweis in Übungen oder Trainings. Ältere JSON-Sicherungen können dadurch unvollständig werden. Vorher ZIP sichern.
+
+## Fortschritt und Kalender
+
+**Mein Verlauf** zeigt die abgeschlossenen Trainings des aktiven Profils in lokaler Zeit. Wähle eine Übung, um Rekorde über den gesamten Verlauf und die letzten zwölf Einheiten mit gespeicherten Sätzen zu vergleichen. Volumen ist die Summe aus Gewicht mal Wiederholungen. Die Rekorde für Gewicht und Wiederholungen können aus verschiedenen Sätzen stammen.
+
+Sind alle geplanten Sätze mit mindestens der Zielwiederholungszahl und demselben positiven Gewicht abgeschlossen, schlägt die App 2,5 kg mehr vor, bis zur Eingabegrenze von 2.000 kg. Bei übersprungenen oder mehrfach in derselben Einheit vorkommenden Übungen sowie wechselnden Gewichten bleibt der Vorschlag beim niedrigsten Gewicht. Prüfe die Empfehlung vor dem Training. Pläne ändern sich dadurch nicht.
+
+Der Kalender startet bei der letzten Einheit. Mit den Pfeilen wechselst du Monat oder Woche. Wähle einen markierten Tag für Details. Die Muskelstatistik zählt jeden protokollierten Satz einmal je zugewiesener Gruppe. Addiere die Spalten daher nicht als Gesamtzahl der Sätze. Historische Sätze ohne Rollen erscheinen separat.
 
 ## Home Assistant Container
 

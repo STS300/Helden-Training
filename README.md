@@ -4,7 +4,15 @@ Deine Videos. Dein Plan. Dein Fortschritt.
 
 Eine lokale Krafttrainings-App für **Home Assistant OS**. Eigene Übungsvideos, eine gemeinsame Bibliothek und persönliche Gewichte für mehrere Trainingsprofile – ohne Cloudkonto und ohne externe Medienanbieter.
 
-## Funktionen der ersten Version
+## Neu in 1.1.0
+
+- In der Übungsbibliothek eine Primärmuskelgruppe und bis zu drei Sekundärgruppen zuweisen. Beide Rollen zählen bei der Übungssuche und im Planfilter.
+- Unter **Mein Verlauf** Rekorde, Gewichts- und Volumenentwicklung, Gewichtsvorschläge, Trainingskalender und die Muskelbelastung je Profil ansehen.
+- Unter **Profile** Daten als JSON oder mit den genutzten Uploads als ZIP sichern, wiederherstellen und nicht mehr verwendete Uploads entfernen.
+
+Die [Anleitung](helden_training/DOCS.md) beschreibt die Berechnung und die Grenzen der Sicherung.
+
+## Funktionen
 
 - Lokale Videos aus `/media/helden-training` auswählen und direkt in der App abspielen; Dateien zuvor etwa per Samba auf Home Assistant kopieren.
 - Video-Standbilder in der Übungsübersicht für lokale Medien und Uploads.
@@ -116,7 +124,7 @@ Es wird kein Video heruntergeladen oder kopiert und kein Microsoft-Konto mit der
 
 ## Daten und Sicherung
 
-Alle Daten und Videos liegen im persistenten App-Verzeichnis `/data`. Die App fordert ein kaltes HA-Backup an. Sie muss in die Home-Assistant-Sicherung aufgenommen werden. Auch bei manuellen Sicherungen die App stoppen und das **gesamte** Datenverzeichnis kopieren. Der JSON-Export enthält keine Videodateien und besitzt noch keine Importfunktion.
+Trainingsdaten und hochgeladene Videos liegen im persistenten App-Verzeichnis `/data`. Die App fordert ein kaltes HA-Backup an. Sie muss in die Home-Assistant-Sicherung aufgenommen werden. Auch bei manuellen Sicherungen die App stoppen und das **gesamte** Datenverzeichnis kopieren. Der JSON-Import setzt vorhandene Uploads voraus. Für einen Umzug die ZIP-Sicherung verwenden und den Medienordner separat kopieren.
 
 Profile trennen Trainingswerte, aber keine Zugriffsrechte: Personen mit App-Zugang können alle Profile verwalten. Videos werden nicht transkodiert; empfohlen sind MP4 oder MOV, bis 512 MB je Datei; H.264/AAC wird für die Wiedergabe empfohlen. HEVC/ProRes benötigt einen kompatiblen Browser und ein kompatibles Gerät. Ersetzte Videos bleiben für frühere Sessions erhalten. Kein Offline-Schreiben und keine garantierten Hintergrundalarme am Smartphone.
 
